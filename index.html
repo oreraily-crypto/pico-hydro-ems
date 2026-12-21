@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pico-Hydro Smart EMS Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 24px; background: #0f172a; color: #f8fafc; }
+    .container { max-width: 960px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .badge { padding: 4px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #1e293b; color: #38bdf8; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: #1e293b; padding: 16px; border-radius: 12px; border: 1px solid #334155; }
+    .label { font-size: 0.8rem; color: #94a3b8; margin-bottom: 6px; }
+    .value { font-size: 1.5rem; font-weight: 700; }
+    .leds { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+    .led-box { flex: 1; min-width: 140px; padding: 12px 16px; border-radius: 10px; background: #1e293b; border: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+    .on { color: #4ade80; font-weight: 700; }
+    .off { color: #f87171; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 12px; overflow: hidden; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 0.85rem; }
+    th { background: #0f172a; color: #94a3b8; }
+    .note { margin-top: 16px; font-size: 0.8rem; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>12 V Pico-Hydro Smart EMS</h1>
+        <div class="label" id="lastUpdate">Connecting to Supabase...</div>
+      </div>
+      <span class="badge" id="statusBadge">Read-Only Dashboard</span>
+    </header>
+
+    <div class="grid">
+      <div class="card"><div class="label">M1 Charging Power</div><div class="value" id="pCh">-- W</div></div>
+      <div class="card"><div class="label">M2 Battery Voltage</div><div class="value" id="vBat">-- V</div></div>
+      <div class="card"><div class="label">Battery SOC</div><div class="value" id="soc">-- %</div></div>
+      <div class="card"><div class="label">M3 Lighting Power</div><div class="value" id="pLed">-- W</div></div>
+      <div class="card"><div class="label">RF 1-hr Forecast</div><div class="value" id="rfForecast">-- Wh</div></div>
+    </div>
+
+    <div class="leds">
+      <div class="led-box"><span>LED1 (Essential 5 W)</span><span id="led1">--</span></div>
+      <div class="led-box"><span>LED2 (Secondary 5 W)</span><span id="led2">--</span></div>
+      <div class="led-box"><span>LED3 (Nonessential 5 W)</span><span id="led3">--</span></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Trial</th>
+          <th>P_ch (W)</th>
+          <th>V_bat (V)</th>
+          <th>SOC (%)</th>
+          <th>RF (Wh)</th>
+          <th>LEDs (1/2/3)</th>
+          <th>Fault</th>
+        </tr>
+      </thead>
+      <tbody id="historyBody"></tbody>
+    </table>
+
+    <p class="note">Note: Local control and Random Forest inference run offline on the ESP32. Cloud deployment (Supabase &rarr; Vercel) is for remote monitoring and logging only. Simulated test records are used prior to physical prototype testing.</p>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://yrhxrkdogzhpmglginhi.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_JSI6PfskEN_JE3x0BrQjAw_Age3hZxo";
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    async function loadReadings() {
+      const { data, error } = await db
+        .from("readings")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      if (error || !data || data.length === 0) {
+        document.getElementById("lastUpdate").textContent = "No data or connection error";
+        return;
+      }
+
+      const latest = data[0];
+      document.getElementById("lastUpdate").textContent =
+        "Last update: " + new Date(latest.created_at).toLocaleString() + " (" + latest.trial_id + ")";
+      document.getElementById("pCh").textContent = Number(latest.p_ch).toFixed(1) + " W";
+      document.getElementById("vBat").textContent = Number(latest.v_bat).toFixed(2) + " V";
+      document.getElementById("soc").textContent = Number(latest.soc).toFixed(1) + " %";
+      document.getElementById("pLed").textContent = Number(latest.p_led).toFixed(1) + " W";
+      document.getElementById("rfForecast").textContent = Number(latest.rf_forecast_wh).toFixed(1) + " Wh";
+
+      const setLed = (id, state) => {
+        const el = document.getElementById(id);
+        el.textContent = state ? "ON" : "OFF";
+        el.className = state ? "on" : "off";
+      };
+      setLed("led1", latest.led1_on);
+      setLed("led2", latest.led2_on);
+      setLed("led3", latest.led3_on);
+
+      const tbody = document.getElementById("historyBody");
+      tbody.innerHTML = data.map(r => `
+        <tr>
+          <td>${new Date(r.created_at).toLocaleTimeString()}</td>
+          <td>${r.trial_id}</td>
+          <td>${Number(r.p_ch).toFixed(1)}</td>
+          <td>${Number(r.v_bat).toFixed(2)}</td>
+          <td>${Number(r.soc).toFixed(1)}</td>
+          <td>${Number(r.rf_forecast_wh).toFixed(1)}</td>
+          <td>${r.led1_on ? '1' : '0'} / ${r.led2_on ? '1' : '0'} / ${r.led3_on ? '1' : '0'}</td>
+          <td>${r.fault_flag}</td>
+        </tr>
+      `).join("");
+    }
+
+    loadReadings();
+    setInterval(loadReadings, 15000);
+  </script>
+</body>
+</html>
